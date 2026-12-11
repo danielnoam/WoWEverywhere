@@ -19,6 +19,7 @@ import app.gamenative.ui.screen.wow.WowClientDownloader
 import app.gamenative.ui.screen.wow.fitScreenSizeToWindow
 import app.gamenative.ui.screen.wow.installLocale
 import app.gamenative.wow.addons.CurseForgeAccess
+import app.gamenative.wow.install.GameData
 import app.gamenative.wow.install.GameInstaller
 import app.gamenative.wow.install.InstallController
 import app.gamenative.wow.install.DownloadSpeed
@@ -164,8 +165,30 @@ class LauncherController(
     val isPrivate get() = version.isPrivateServer
     val legacyGame get() = LegacyGame.of(version)
     val filesMissing get() = if (isPrivate) legacy.root.isBlank() else !(files.dataExists && files.buildInfoExists)
-    val canPlay get() = !isLaunching && !isUpdating && !filesMissing && if (isPrivate) legacy.realmlist.isNotBlank() else !files.isWrongGame
-    val busy get() = isLaunching || isUpdating
+    val canPlay get() = !busy && !filesMissing && if (isPrivate) legacy.realmlist.isNotBlank() else !files.isWrongGame
+    val busy get() = isLaunching || isUpdating || isClearingData
+
+    var isClearingData by mutableStateOf(false)
+        private set
+
+    /** Deletes the world data so the game downloads it again. The caller has checked the game and downloads are stopped. */
+    fun clearGameData() {
+        if (busy || PluviaApp.xEnvironment != null) return
+        isClearingData = true
+        errorMessage = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { GameData.clear(File(gamePath)) }
+                checkFiles()
+            } catch (e: Exception) {
+                Timber.e(e, "Error clearing game data")
+                if (e.isPermissionDenied()) needsStoragePermission = true
+                errorMessage = "Couldn't clear the game data: ${e.message}"
+            } finally {
+                isClearingData = false
+            }
+        }
+    }
 
     fun checkFiles(): Boolean {
         if (isPrivate || gamePath.isBlank()) {
