@@ -713,4 +713,7 @@
     <string name="fw_launch_syncing_indexes">Syncing game indexes · %1$d/%2$d processed</string>
     <string name="fw_preparing_components">Preparing components...</string>
     <string name="fw_reading_build">Reading build %1$s...</string>
+    <string name="fw_paste">Paste</string>
+    <string name="fw_paste_pasting">Pasting into the game in a moment. Keep the text box selected.</string>
+    <string name="fw_paste_nothing">There\'s no text on the clipboard to paste.</string>
 </resources>
