@@ -206,13 +206,18 @@ private fun RegionChoice(launcher: LauncherController, setHint: (String) -> Unit
     }
     var current by remember(branch) { mutableStateOf(GameRegions.effective(branch)) }
     Text("Region", style = Fw.Text, modifier = Modifier.padding(top = 8.dp))
+    // An update in progress downloads the region it started with, so the region can't change under it.
+    if (launcher.isUpdating) Text("You can change the region once the game update finishes.", style = Fw.Secondary.copy(color = Fw.Warn))
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         GameRegion.entries.forEach { r ->
             FwRow(
                 selected = r == current,
                 onClick = {
+                    if (launcher.isUpdating || r == current) return@FwRow
                     GameRegions.save(context, r)
                     current = r
+                    // Regions can be on different builds, so the install may now need an update.
+                    launcher.checkVersionStatus()
                 },
                 modifier = Modifier.hint("The Battle.net region you play in. A change applies the next time you start the game.", setHint),
             ) {

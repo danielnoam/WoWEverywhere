@@ -41,6 +41,7 @@ import app.gamenative.wow.legacy.LegacyServers
 import app.gamenative.wow.legacy.LegacySettings
 import app.gamenative.wow.legacy.mods.FastLogin
 import app.gamenative.wow.product.GameInstall
+import app.gamenative.wow.product.GameRegions
 import app.gamenative.wow.product.GameVersion
 import app.gamenative.wow.product.GameVersions
 import app.gamenative.wow.product.InstallRegistry
@@ -382,7 +383,11 @@ class LauncherController(
     private suspend fun fetchVersionStatus() {
         isCheckingVersion = true
         val product = files.product
-        versionStatus = withContext(Dispatchers.IO) { WowClientDownloader.checkVersion(File(gamePath), product) }
+        val region = GameRegions.chosen
+        val status = withContext(Dispatchers.IO) { WowClientDownloader.checkVersion(File(gamePath), product) }
+        // A check for a region the player has since switched away from is stale; the switch started a new one.
+        if (region != GameRegions.chosen) return
+        versionStatus = status
         canConvertToLaunch = product == WowProduct.BETA &&
             withContext(Dispatchers.IO) { runCatching { WowClientDownloader.isProductLive(WowProduct.FOREVER) }.getOrDefault(false) }
         isCheckingVersion = false
