@@ -204,7 +204,8 @@ private fun RegionChoice(launcher: LauncherController, setHint: (String) -> Unit
     val branch = remember(launcher.gamePath, launcher.files.product) {
         app.gamenative.wow.product.BuildInfo.read(java.io.File(launcher.gamePath))?.active(launcher.files.product)?.get("Branch")
     }
-    var current by remember(branch) { mutableStateOf(GameRegions.effective(branch)) }
+    // Where the game will log in: until a region is picked, that's the portal already in its Config.wtf (#46).
+    var current by remember(branch) { mutableStateOf(GameRegions.shown(branch, launcher.gamePortal())) }
     Text("Region", style = Fw.Text, modifier = Modifier.padding(top = 8.dp))
     // An update in progress downloads the region it started with, so the region can't change under it.
     if (launcher.isUpdating) Text("You can change the region once the game update finishes.", style = Fw.Secondary.copy(color = Fw.Warn))
@@ -213,7 +214,8 @@ private fun RegionChoice(launcher: LauncherController, setHint: (String) -> Unit
             FwRow(
                 selected = r == current,
                 onClick = {
-                    if (launcher.isUpdating || r == current) return@FwRow
+                    // Picking the region already shown still saves it when none was picked, so the game is set to it.
+                    if (launcher.isUpdating || (r == current && GameRegions.chosen != null)) return@FwRow
                     GameRegions.save(context, r)
                     current = r
                     // Regions can be on different builds, so the install may now need an update.

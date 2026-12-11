@@ -17,7 +17,7 @@ import app.gamenative.ui.screen.wow.GpuProfile
 import app.gamenative.ui.screen.wow.StorageAccessDeniedException
 import app.gamenative.ui.screen.wow.WoWLauncherState
 import app.gamenative.ui.screen.wow.WowClientDownloader
-import app.gamenative.ui.screen.wow.configTextLocale
+import app.gamenative.ui.screen.wow.configPortal
 import app.gamenative.ui.screen.wow.fitScreenSizeToWindow
 import app.gamenative.ui.screen.wow.installLocale
 import app.gamenative.wow.addons.CurseForgeAccess
@@ -816,6 +816,12 @@ class LauncherController(
         if (isPrivate) detectLegacyBuild()
         saveLegacyLog()
     }
+
+    /** The login portal in the game's Config.wtf, which it keeps using until a region is picked in Settings. */
+    fun gamePortal(): String? = configLines()?.let(::configPortal)
+
+    private fun configLines(): List<String>? =
+        files.product?.let { File(File(gamePath, it.flavorDir), "WTF/Config.wtf") }?.takeIf { it.isFile }?.let { runCatching { it.readLines() }.getOrNull() }
 
     private companion object {
         const val READY = "Ready to launch"
