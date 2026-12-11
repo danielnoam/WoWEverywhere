@@ -907,7 +907,14 @@ internal data class GpuProfile(val driver: String, val tuDebug: String, val scre
          */
         val ADRENO_722 = GpuProfile("System", "", "1280x720", "Adreno 722", "Adreno 722")
 
+        /**
+         * Adreno 850 and newer (RedMagic 12 Pro): the device's own driver ("System"). Turnip V32 doesn't know these GPUs,
+         * so WoW said the 3D accelerator isn't supported (#76, #78); the Adreno 840 still runs on V32.
+         */
+        val ADRENO_85X = GpuProfile("System", "", "1280x720", "Adreno 850", "Adreno 850 or newer")
+
         fun detect(context: Context) = when {
+            isAdreno85x(runCatching { GPUInformation.getRenderer(context) }.getOrNull().orEmpty()) -> ADRENO_85X
             isAdreno8xxDevice(context) -> ADRENO_8XX
             isAdreno722(runCatching { GPUInformation.getRenderer(context) }.getOrNull().orEmpty()) -> ADRENO_722
             else -> ADRENO_740
@@ -930,6 +937,24 @@ internal fun isAdreno8xx(renderer: String, socModel: String, hardware: String): 
     Regex("""adreno\D*8\d\d""", RegexOption.IGNORE_CASE).containsMatchIn(renderer) ||
         listOf("SM8735", "SM8750", "SM8845", "SM8850").any { socModel.contains(it, ignoreCase = true) } ||
         hardware.contains("sun", ignoreCase = true)
+
+/** The display socket Wine connects to: TMPDIR (imagefs/usr/tmp) + /.X11-unix/X0. */
+internal fun xSocketPath(imageFsRoot: File) = "${imageFsRoot.path}/usr/tmp/.X11-unix/X0"
+
+/** A Unix socket path has to fit in sun_path: 108 bytes with the closing NUL. */
+internal fun fitsSocketPath(path: String) = path.toByteArray(Charsets.UTF_8).size <= 107
+
+/**
+ * On an SD card set up as internal storage (/mnt/expand/<id>/...) the game's display socket path is too long for
+ * Linux, so the game would close as it opens its window (upstream #70). Say so instead.
+ */
+private fun checkNotOnAdoptedStorage(context: Context) = check(fitsSocketPath(xSocketPath(ImageFs.find(context).rootDir))) {
+    "The game can't start while the app is installed on an SD card set up as internal storage: the paths there are too long for the game's window. " +
+        "Move the app to the phone's own storage (Android Settings, Apps, this app, Storage, Change) and try again."
+}
+
+/** An Adreno 850 to 899, from the renderer name ("Adreno (TM) 850"). */
+internal fun isAdreno85x(renderer: String): Boolean = Regex("""adreno\D*8[5-9]\d\b""", RegexOption.IGNORE_CASE).containsMatchIn(renderer)
 
 /** An Adreno 722, from the renderer name ("Adreno (TM) 722"). */
 internal fun isAdreno722(renderer: String): Boolean = Regex("""adreno\D*722\b""", RegexOption.IGNORE_CASE).containsMatchIn(renderer)
@@ -976,6 +1001,9 @@ internal fun prepareLaunch(
     screenSize: String,
     onStatus: (String) -> Unit,
 ): String {
+    // On an SD card set up as internal storage (/mnt/expand/<id>/...) the game's display socket path is too long for
+    // Linux, so the game would close as it opens its window (#70). Say so instead.
+    checkNotOnAdoptedStorage(context)
     installBundledComponents(context, onStatus)
 
     check(File(gameRoot, BUILD_INFO).exists()) { "Missing $BUILD_INFO in $gameRoot. Copy it from your WoW install." }
@@ -1031,6 +1059,7 @@ internal fun prepareLegacyLaunch(
     screenSize: String,
     onStatus: (String) -> Unit,
 ): String {
+    checkNotOnAdoptedStorage(context)
     installBundledComponents(context, onStatus)
     val root = File(settings.root)
     val exe = LegacyClient.exe(root)
