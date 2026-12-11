@@ -253,7 +253,8 @@ private fun BattleNetPane(launcher: LauncherController, onEditLogin: () -> Unit,
     }
     Text("Authenticator codes are still typed in the game. Private servers use the password on their Server screen.", style = Fw.Secondary)
     RegionChoice(launcher, setHint)
-    GameAccountChoice(setHint)
+    GameAccountChoice(launcher, setHint)
+    LanguageChoice(launcher, setHint)
     BlockedLoginHelp(setHint)
 }
 
