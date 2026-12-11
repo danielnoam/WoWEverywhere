@@ -136,6 +136,7 @@ private fun AppPane(launcher: LauncherController, setHint: (String) -> Unit, ful
     }
     if (full) {
         ResolutionChoice(launcher, setHint)
+        GraphicsDriverChoice(launcher, setHint)
         FrameGenerationChoice(setHint)
     }
 }
