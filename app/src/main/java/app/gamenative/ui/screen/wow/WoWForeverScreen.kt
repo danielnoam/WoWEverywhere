@@ -1001,7 +1001,7 @@ internal fun prepareLaunch(
     check(containerManager.hasContainer(CONTAINER_ID)) { "Container creation failed. Check system storage and logs." }
     containerManager.getContainerById(CONTAINER_ID)?.let {
         hideMouseToggle(it)
-        applyFrameGeneration(context, it)
+        applyFrameGeneration(context, it, File(gameRoot, "${product.flavorDir}/Logs/gx.log"))
         it.saveData()
     }
     return CONTAINER_ID
@@ -1078,7 +1078,7 @@ private fun containerConfig(gameRoot: File, product: WowProduct, gpu: GpuProfile
     }
 
 /** Frame generation follows Settings; the in-game menu's own LSFG choices stay in the container. */
-private fun applyFrameGeneration(context: Context, container: Container) {
+private fun applyFrameGeneration(context: Context, container: Container, gxLog: File? = null) {
     val fg = app.gamenative.wow.FrameGeneration
     // A Lossless.dll without the shaders makes the frame generation layer close the game, so it's left out (from upstream).
     val armed = fg.isArmed(context) && (fg.hasShaders(context) || run {
@@ -1087,7 +1087,14 @@ private fun applyFrameGeneration(context: Context, container: Container) {
             "Frame generation is off for this session: your Lossless.dll doesn't have the shaders it needs. Choose another in Settings.",
         )
         false
+    }) && (gxLog == null || !fg.sitsOutAfterRebuildCrash(context, gxLog) || run {
+        Timber.w("Frame generation skipped: the last start crashed while the game rebuilt its graphics device")
+        app.gamenative.ui.util.SnackbarManager.show(
+            "Frame generation is off for this start: the game crashed last time while applying a graphics update. It's back on next time.",
+        )
+        false
     })
+    if (gxLog != null) fg.setUsedLastLaunch(context, armed)
     container.putExtra(app.gamenative.utils.LsfgVkManager.EXTRA_ARMED, armed.toString())
 }
 
@@ -1118,8 +1125,24 @@ private fun baseContainerConfig(id: String, name: String, gameRoot: File, gpu: G
 
 private const val GX_API_LINE = "SET gxApi \"D3D11\""
 
+/**
+ * Answers the game's first-start Screen Narrator prompt, which otherwise sits in front of the login
+ * screen and stops login.txt auto-login (found on device by upstream). Added once; a player's own choice stays.
+ */
+private val NARRATOR_KEYS = setOf("showScreenNarrationDialog", "accessibilityScreenNarrationEnabled")
+
+/**
+ * A client setting Blizzard's servers started sending WoW Forever on 2026-11-11. The first time the game gets it, it
+ * rebuilds its graphics device to apply it and then saves it to Config.wtf. The frame-generation layer didn't survive
+ * that rebuild, so with frame generation on the game crashed at every start before it could save it (#46). Starting with
+ * the current value already saved skips the rebuild. If Blizzard changes the value the game just rebuilds once more,
+ * and [FrameGeneration.sitsOutAfterRebuildCrash] covers that start.
+ */
+private const val WORK_OPTIMS_KEY = "ClientSettings_WORK_OPTIMS_BY_API_MASK"
+internal const val WORK_OPTIMS_LINE = "SET $WORK_OPTIMS_KEY \"16001,0xe,0x0,0x1ff\""
+
 /** Retail only gets what it needs to start and use a controller; the rest is a Classic-era handheld preset. */
-private val RETAIL_DEFAULTS = setOf("portal", "agentUID", "gxApi", "textLocale", "audioLocale", "GamePadEnable", "InputDeviceInterfaceStyle")
+private val RETAIL_DEFAULTS = setOf("portal", "agentUID", "gxApi", "textLocale", "audioLocale", "GamePadEnable", "InputDeviceInterfaceStyle") + NARRATOR_KEYS
 
 /**
  * The text language to give the game for [locale]. With Italian text, client 1.60.1.70862 stops at start-up with
@@ -1210,8 +1233,12 @@ internal fun buildConfigWtf(
 ): List<String>? {
     if (existing == null) {
         val defaults = configDefaults(product, locale, portal) + RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
-        return defaults.entries.map { "SET ${it.key} ${it.value}" } + listOfNotNull(gameAccount?.let { accountListLine(null, it) })
+        return defaults.entries.map { "SET ${it.key} ${it.value}" } +
+            listOfNotNull(gameAccount?.let { accountListLine(null, it) }, WORK_OPTIMS_LINE.takeIf { product == WowProduct.FOREVER })
     }
+    // Only added when missing: a value the game saved from the server is newer than ours.
+    val missingWorkOptims = product == WowProduct.FOREVER &&
+        existing.none { it.trim().startsWith("SET $WORK_OPTIMS_KEY ", ignoreCase = true) }
     val accountLine = gameAccount?.let { account -> accountListLine(existing.lastOrNull { it.startsWith(ACCOUNT_LIST, ignoreCase = true) }, account) }
     val staleAccount = accountLine != null && existing.none { it == accountLine }
     val staleResolutionKeys = RESOLUTION_KEYS.filter { key -> existing.none { it == "SET $key \"$screenSize\"" } }
@@ -1225,8 +1252,9 @@ internal fun buildConfigWtf(
     val wrongPortal = (forcePortal || deadPortal) && existing.any { it.startsWith("SET portal ", ignoreCase = true) && it != newPortalLine }
     val agentLine = "SET agentUID \"${product.code}\""
     val wrongAgent = existing.any { it.startsWith("SET agentUID ", ignoreCase = true) && it != agentLine }
+    val missingNarrator = NARRATOR_KEYS.filter { key -> existing.none { it.startsWith("SET $key ", ignoreCase = true) } }
     val brokenText = configTextLocale(existing)?.equals(BROKEN_TEXT_LOCALE, ignoreCase = true) == true
-    if (existing.any { it == GX_API_LINE } && staleResolutionKeys.isEmpty() && !missingPortal && !wrongPortal && !wrongAgent && !staleAccount && !brokenText) return null
+    if (existing.any { it == GX_API_LINE } && staleResolutionKeys.isEmpty() && !missingPortal && !wrongPortal && !wrongAgent && missingNarrator.isEmpty() && !staleAccount && !brokenText && !missingWorkOptims) return null
     return existing.filterNot { line ->
         line.startsWith("SET gxApi ", ignoreCase = true) ||
             (wrongPortal && line.startsWith("SET portal ", ignoreCase = true)) ||
@@ -1241,7 +1269,8 @@ internal fun buildConfigWtf(
         agentLine.takeIf { wrongAgent },
         accountLine.takeIf { staleAccount },
         "$TEXT_LOCALE\"${gameTextLocale(BROKEN_TEXT_LOCALE)}\"".takeIf { brokenText },
-    ) + staleResolutionKeys.map { "SET $it \"$screenSize\"" }
+        WORK_OPTIMS_LINE.takeIf { missingWorkOptims },
+    ) + staleResolutionKeys.map { "SET $it \"$screenSize\"" } + missingNarrator.map { "SET $it \"0\"" }
 }
 
 private const val ACCOUNT_LIST = "SET accountList "
