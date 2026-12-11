@@ -60,8 +60,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import app.gamenative.wow.product.DeviceClock
@@ -74,6 +78,7 @@ import app.gamenative.wow.product.DeviceClock
 class LauncherController(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val onPreparation: (String?, Float) -> Unit = { _, _ -> },
     private val onLaunch: (appId: String) -> Unit,
 ) {
     val registry = InstallRegistry(context)
@@ -166,6 +171,8 @@ class LauncherController(
     var legacyLogToShare by mutableStateOf<File?>(null)
 
     private var launchJob: Job? = null
+    // A canceled preparation may still be finishing a blocking file operation.
+    private val launchPreparationLock = Mutex()
     private var pendingInstallPermission = false
 
     /** The private server version runs the player's own client from [legacy]: no Blizzard install, updates or login. */
@@ -411,6 +418,7 @@ class LauncherController(
     fun launchGame(confirmedUnsupported: Boolean = false, confirmedRestart: Boolean = false) {
         if (isLaunching) return
         if (!confirmedRestart && DeviceClock.needsRestart(SystemClock.elapsedRealtime())) {
+            onPreparation(null, -1f)
             restartWarningDays = DeviceClock.days(SystemClock.elapsedRealtime())
             return
         }
@@ -418,16 +426,18 @@ class LauncherController(
         val product = files.product
         if (isLaunching || product == null) return
         if (!supportedGpu && !confirmedUnsupported) {
+            onPreparation(null, -1f)
             unsupportedDeviceWarning = true
             return
         }
         if (!files.hasStorageAccess) {
+            onPreparation(null, -1f)
             needsStoragePermission = true
             return
         }
-        launch { screenSize, onStatus ->
+        launch { screenSize, onProgress ->
             applyProfileAddons(File(gamePath, "${product.flavorDir}/WTF"))
-            prepareLaunch(context, File(gamePath), product, gpu, screenSize, onStatus)
+            prepareLaunch(context, File(gamePath), product, gpu, screenSize, onProgress)
         }
     }
 
@@ -492,6 +502,7 @@ class LauncherController(
     fun launchLegacy(confirmedUnsupported: Boolean = false) {
         if (isLaunching) return
         if (!supportedGpu && !confirmedUnsupported) {
+            onPreparation(null, -1f)
             unsupportedDeviceWarning = true
             return
         }
@@ -504,7 +515,8 @@ class LauncherController(
         val current = profile
         val solo = selectedServer.solo == LegacyServer.SOLO_DEVICE
         val game = legacyGame
-        launch { screenSize, onStatus ->
+        launch { screenSize, onProgress ->
+            val onStatus: (String) -> Unit = { onProgress(it, -1f) }
             if (solo) runBlocking { SoloServer.start(context, onStatus) }
             if (current != null && settings.root.isNotBlank()) runCatching { ProfileAddons.applyMods(context, current, File(settings.root)) }.onFailure { Timber.w(it, "Applying client patches") }
             applyProfileAddons(File(settings.root, "WTF"))
@@ -590,15 +602,27 @@ class LauncherController(
         }
     }
 
-    private fun launch(prepare: (screenSize: String, onStatus: (String) -> Unit) -> String) {
+    private fun launch(prepare: (screenSize: String, onProgress: (String, Float) -> Unit) -> String) {
         isLaunching = true
         errorMessage = null
         statusText = "Preparing components..."
+        onPreparation(statusText, -1f)
         launchJob = scope.launch {
+            val preparationJob = coroutineContext.job
             try {
                 val screenSize = fitScreenSizeToWindow(context, gpu.screenSize)
                 val containerId = withContext(Dispatchers.IO) {
-                    prepare(screenSize) { msg -> scope.launch(Dispatchers.Main) { statusText = msg } }
+                    launchPreparationLock.withLock {
+                        prepare(screenSize) { message, fraction ->
+                            preparationJob.ensureActive()
+                            scope.launch(Dispatchers.Main) {
+                                if (preparationJob.isActive) {
+                                    statusText = message
+                                    onPreparation(message, fraction)
+                                }
+                            }
+                        }
+                    }
                 }
                 statusText = "Booting into World of Warcraft..."
                 onLaunch(containerId)
@@ -614,6 +638,8 @@ class LauncherController(
                 errorMessage = e.message ?: "Launch failed"
                 statusText = "Launch failed"
                 isLaunching = false
+            } finally {
+                if (preparationJob.isActive) onPreparation(null, -1f)
             }
         }
     }
@@ -621,6 +647,7 @@ class LauncherController(
     fun resetLaunch() {
         launchJob?.cancel()
         launchJob = null
+        onPreparation(null, -1f)
         isLaunching = false
         statusText = READY
     }
@@ -803,6 +830,7 @@ class LauncherController(
     fun onPause() {
         launchJob?.cancel()
         launchJob = null
+        onPreparation(null, -1f)
     }
 
     fun onGameEnded() {
@@ -840,8 +868,9 @@ class LauncherController(
                 val updateJob = async { fetchAppUpdate() }
                 fetchVersionStatus()
                 val update = updateJob.await()
+                val autoLaunch = WoWLauncherState.shouldAutoLaunch
                 WoWLauncherState.shouldAutoLaunch = false
-                if (versionStatus?.isOutdated == true || update != null) {
+                if (!autoLaunch || versionStatus?.isOutdated == true || update != null) {
                     PluviaApp.events.emit(AndroidEvent.ClearBootingSplash)
                 } else if (supportedGpu) {
                     launchGame()
