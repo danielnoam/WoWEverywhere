@@ -2,6 +2,7 @@ package app.gamenative.wow.ui
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.mutableFloatStateOf
@@ -16,6 +17,7 @@ import app.gamenative.ui.screen.wow.GpuProfile
 import app.gamenative.ui.screen.wow.StorageAccessDeniedException
 import app.gamenative.ui.screen.wow.WoWLauncherState
 import app.gamenative.ui.screen.wow.WowClientDownloader
+import app.gamenative.ui.screen.wow.configTextLocale
 import app.gamenative.ui.screen.wow.fitScreenSizeToWindow
 import app.gamenative.ui.screen.wow.installLocale
 import app.gamenative.wow.addons.CurseForgeAccess
@@ -61,6 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import app.gamenative.wow.product.DeviceClock
 
 /**
  * Launch, game-update and app-update state for the active install. The logic is moved from upstream's
@@ -128,6 +131,9 @@ class LauncherController(
      * The game's graphics stack crashes the whole app there, so ask before launching.
      */
     var unsupportedDeviceWarning by mutableStateOf(false)
+
+    /** Set when Play is pressed on a device on for so long that the game's clock stops: how many days it's been on. */
+    var restartWarningDays by mutableStateOf<Long?>(null)
     private val supportedGpu = runCatching { com.winlator.core.GPUInformation.isAdrenoGPU(context) }.getOrDefault(true)
 
     /** Launch-version product is live and this install only has the beta. */
@@ -397,7 +403,12 @@ class LauncherController(
         scope.launch { fetchAppUpdate() }
     }
 
-    fun launchGame(confirmedUnsupported: Boolean = false) {
+    fun launchGame(confirmedUnsupported: Boolean = false, confirmedRestart: Boolean = false) {
+        if (isLaunching) return
+        if (!confirmedRestart && DeviceClock.needsRestart(SystemClock.elapsedRealtime())) {
+            restartWarningDays = DeviceClock.days(SystemClock.elapsedRealtime())
+            return
+        }
         if (isPrivate) return launchLegacy(confirmedUnsupported)
         val product = files.product
         if (isLaunching || product == null) return
