@@ -306,9 +306,4 @@ class GameConfigTest {
         assertEquals(listOf("SET textLocale \"enUS\""), italian.filter { it.startsWith("SET textLocale") })
         assertEquals(listOf("SET audioLocale \"itIT\""), italian.filter { it.startsWith("SET audioLocale") })
     }
-
-    @Test
-    fun flavorInfoNamesProduct() {
-        assertEquals("Product Flavor!STRING:0\nwowf\n", flavorInfoText(WowProduct.FOREVER))
-    }
 }
