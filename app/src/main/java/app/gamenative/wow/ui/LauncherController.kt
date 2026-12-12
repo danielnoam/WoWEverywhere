@@ -2,6 +2,7 @@ package app.gamenative.wow.ui
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.mutableFloatStateOf
@@ -16,9 +17,11 @@ import app.gamenative.ui.screen.wow.GpuProfile
 import app.gamenative.ui.screen.wow.StorageAccessDeniedException
 import app.gamenative.ui.screen.wow.WoWLauncherState
 import app.gamenative.ui.screen.wow.WowClientDownloader
+import app.gamenative.ui.screen.wow.configPortal
 import app.gamenative.ui.screen.wow.fitScreenSizeToWindow
 import app.gamenative.ui.screen.wow.installLocale
 import app.gamenative.wow.addons.CurseForgeAccess
+import app.gamenative.wow.install.GameData
 import app.gamenative.wow.install.GameInstaller
 import app.gamenative.wow.install.InstallController
 import app.gamenative.wow.install.DownloadSpeed
@@ -38,6 +41,7 @@ import app.gamenative.wow.legacy.LegacyServers
 import app.gamenative.wow.legacy.LegacySettings
 import app.gamenative.wow.legacy.mods.FastLogin
 import app.gamenative.wow.product.GameInstall
+import app.gamenative.wow.product.GameRegions
 import app.gamenative.wow.product.GameVersion
 import app.gamenative.wow.product.GameVersions
 import app.gamenative.wow.product.InstallRegistry
@@ -56,10 +60,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import app.gamenative.wow.product.DeviceClock
 
 /**
  * Launch, game-update and app-update state for the active install. The logic is moved from upstream's
@@ -69,6 +78,7 @@ import timber.log.Timber
 class LauncherController(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val onPreparation: (String?, Float) -> Unit = { _, _ -> },
     private val onLaunch: (appId: String) -> Unit,
 ) {
     val registry = InstallRegistry(context)
@@ -127,6 +137,9 @@ class LauncherController(
      * The game's graphics stack crashes the whole app there, so ask before launching.
      */
     var unsupportedDeviceWarning by mutableStateOf(false)
+
+    /** Set when Play is pressed on a device on for so long that the game's clock stops: how many days it's been on. */
+    var restartWarningDays by mutableStateOf<Long?>(null)
     private val supportedGpu = runCatching { com.winlator.core.GPUInformation.isAdrenoGPU(context) }.getOrDefault(true)
 
     /** Launch-version product is live and this install only has the beta. */
@@ -158,14 +171,38 @@ class LauncherController(
     var legacyLogToShare by mutableStateOf<File?>(null)
 
     private var launchJob: Job? = null
+    // A canceled preparation may still be finishing a blocking file operation.
+    private val launchPreparationLock = Mutex()
     private var pendingInstallPermission = false
 
     /** The private server version runs the player's own client from [legacy]: no Blizzard install, updates or login. */
     val isPrivate get() = version.isPrivateServer
     val legacyGame get() = LegacyGame.of(version)
     val filesMissing get() = if (isPrivate) legacy.root.isBlank() else !(files.dataExists && files.buildInfoExists)
-    val canPlay get() = !isLaunching && !isUpdating && !filesMissing && if (isPrivate) legacy.realmlist.isNotBlank() else !files.isWrongGame
-    val busy get() = isLaunching || isUpdating
+    val canPlay get() = !busy && !filesMissing && if (isPrivate) legacy.realmlist.isNotBlank() else !files.isWrongGame
+    val busy get() = isLaunching || isUpdating || isClearingData
+
+    var isClearingData by mutableStateOf(false)
+        private set
+
+    /** Deletes the world data so the game downloads it again. The caller has checked the game and downloads are stopped. */
+    fun clearGameData() {
+        if (busy || PluviaApp.xEnvironment != null) return
+        isClearingData = true
+        errorMessage = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { GameData.clear(File(gamePath)) }
+                checkFiles()
+            } catch (e: Exception) {
+                Timber.e(e, "Error clearing game data")
+                if (e.isPermissionDenied()) needsStoragePermission = true
+                errorMessage = "Couldn't clear the game data: ${e.message}"
+            } finally {
+                isClearingData = false
+            }
+        }
+    }
 
     fun checkFiles(): Boolean {
         if (isPrivate || gamePath.isBlank()) {
@@ -353,7 +390,11 @@ class LauncherController(
     private suspend fun fetchVersionStatus() {
         isCheckingVersion = true
         val product = files.product
-        versionStatus = withContext(Dispatchers.IO) { WowClientDownloader.checkVersion(File(gamePath), product) }
+        val region = GameRegions.chosen
+        val status = withContext(Dispatchers.IO) { WowClientDownloader.checkVersion(File(gamePath), product) }
+        // A check for a region the player has since switched away from is stale; the switch started a new one.
+        if (region != GameRegions.chosen) return
+        versionStatus = status
         canConvertToLaunch = product == WowProduct.BETA &&
             withContext(Dispatchers.IO) { runCatching { WowClientDownloader.isProductLive(WowProduct.FOREVER) }.getOrDefault(false) }
         isCheckingVersion = false
@@ -374,21 +415,29 @@ class LauncherController(
         scope.launch { fetchAppUpdate() }
     }
 
-    fun launchGame(confirmedUnsupported: Boolean = false) {
+    fun launchGame(confirmedUnsupported: Boolean = false, confirmedRestart: Boolean = false) {
+        if (isLaunching) return
+        if (!confirmedRestart && DeviceClock.needsRestart(SystemClock.elapsedRealtime())) {
+            onPreparation(null, -1f)
+            restartWarningDays = DeviceClock.days(SystemClock.elapsedRealtime())
+            return
+        }
         if (isPrivate) return launchLegacy(confirmedUnsupported)
         val product = files.product
         if (isLaunching || product == null) return
         if (!supportedGpu && !confirmedUnsupported) {
+            onPreparation(null, -1f)
             unsupportedDeviceWarning = true
             return
         }
         if (!files.hasStorageAccess) {
+            onPreparation(null, -1f)
             needsStoragePermission = true
             return
         }
-        launch { screenSize, onStatus ->
+        launch { screenSize, onProgress ->
             applyProfileAddons(File(gamePath, "${product.flavorDir}/WTF"))
-            prepareLaunch(context, File(gamePath), product, gpu, screenSize, onStatus)
+            prepareLaunch(context, File(gamePath), product, gpu, screenSize, onProgress)
         }
     }
 
@@ -453,6 +502,7 @@ class LauncherController(
     fun launchLegacy(confirmedUnsupported: Boolean = false) {
         if (isLaunching) return
         if (!supportedGpu && !confirmedUnsupported) {
+            onPreparation(null, -1f)
             unsupportedDeviceWarning = true
             return
         }
@@ -465,7 +515,8 @@ class LauncherController(
         val current = profile
         val solo = selectedServer.solo == LegacyServer.SOLO_DEVICE
         val game = legacyGame
-        launch { screenSize, onStatus ->
+        launch { screenSize, onProgress ->
+            val onStatus: (String) -> Unit = { onProgress(it, -1f) }
             if (solo) runBlocking { SoloServer.start(context, onStatus) }
             if (current != null && settings.root.isNotBlank()) runCatching { ProfileAddons.applyMods(context, current, File(settings.root)) }.onFailure { Timber.w(it, "Applying client patches") }
             applyProfileAddons(File(settings.root, "WTF"))
@@ -551,15 +602,27 @@ class LauncherController(
         }
     }
 
-    private fun launch(prepare: (screenSize: String, onStatus: (String) -> Unit) -> String) {
+    private fun launch(prepare: (screenSize: String, onProgress: (String, Float) -> Unit) -> String) {
         isLaunching = true
         errorMessage = null
         statusText = "Preparing components..."
+        onPreparation(statusText, -1f)
         launchJob = scope.launch {
+            val preparationJob = coroutineContext.job
             try {
                 val screenSize = fitScreenSizeToWindow(context, gpu.screenSize)
                 val containerId = withContext(Dispatchers.IO) {
-                    prepare(screenSize) { msg -> scope.launch(Dispatchers.Main) { statusText = msg } }
+                    launchPreparationLock.withLock {
+                        prepare(screenSize) { message, fraction ->
+                            preparationJob.ensureActive()
+                            scope.launch(Dispatchers.Main) {
+                                if (preparationJob.isActive) {
+                                    statusText = message
+                                    onPreparation(message, fraction)
+                                }
+                            }
+                        }
+                    }
                 }
                 statusText = "Booting into World of Warcraft..."
                 onLaunch(containerId)
@@ -575,6 +638,8 @@ class LauncherController(
                 errorMessage = e.message ?: "Launch failed"
                 statusText = "Launch failed"
                 isLaunching = false
+            } finally {
+                if (preparationJob.isActive) onPreparation(null, -1f)
             }
         }
     }
@@ -582,6 +647,7 @@ class LauncherController(
     fun resetLaunch() {
         launchJob?.cancel()
         launchJob = null
+        onPreparation(null, -1f)
         isLaunching = false
         statusText = READY
     }
@@ -619,6 +685,48 @@ class LauncherController(
                 launchGame()
             } catch (e: Exception) {
                 Timber.e(e, "Error updating game")
+                if (e.isPermissionDenied()) needsStoragePermission = true
+                errorMessage = "Update failed: ${e.message}"
+                isUpdating = false
+            }
+        }
+    }
+
+    /** The language the install has now, from its `.build.info`, for Settings to show (#63). */
+    fun installedLanguage(): String? = files.product?.let { installLocale(File(gamePath), it) }
+
+    /**
+     * Downloads the language picked in Settings with a repair, which also moves the install's language tag; the
+     * game's text and audio follow it at the next start (#63). Doesn't start the game.
+     */
+    fun downloadLanguage() {
+        val product = files.product ?: return
+        if (busy) return
+        if (!files.hasStorageAccess) {
+            needsStoragePermission = true
+            return
+        }
+        isUpdating = true
+        updateStatusText = "Connecting to Blizzard..."
+        errorMessage = null
+        scope.launch {
+            try {
+                val root = File(gamePath)
+                GameInstaller().run(InstallRequest(root, product, installLocale(root, product))) { p ->
+                    scope.launch(Dispatchers.Main) {
+                        updateStatusText = when (p.phase) {
+                            InstallProgress.Phase.DOWNLOADING -> p.fraction?.let { "Downloading language files... ${(it * 100).toInt()}%" }
+                                ?: "Downloading language files..."
+                            InstallProgress.Phase.RESOLVING -> "Connecting to Blizzard..."
+                            else -> "Finishing update..."
+                        }
+                    }
+                }
+                checkFiles()
+                isUpdating = false
+                checkVersionStatus()
+            } catch (e: Exception) {
+                Timber.e(e, "Error downloading the game language")
                 if (e.isPermissionDenied()) needsStoragePermission = true
                 errorMessage = "Update failed: ${e.message}"
                 isUpdating = false
@@ -722,6 +830,7 @@ class LauncherController(
     fun onPause() {
         launchJob?.cancel()
         launchJob = null
+        onPreparation(null, -1f)
     }
 
     fun onGameEnded() {
@@ -759,8 +868,9 @@ class LauncherController(
                 val updateJob = async { fetchAppUpdate() }
                 fetchVersionStatus()
                 val update = updateJob.await()
+                val autoLaunch = WoWLauncherState.shouldAutoLaunch
                 WoWLauncherState.shouldAutoLaunch = false
-                if (versionStatus?.isOutdated == true || update != null) {
+                if (!autoLaunch || versionStatus?.isOutdated == true || update != null) {
                     PluviaApp.events.emit(AndroidEvent.ClearBootingSplash)
                 } else if (supportedGpu) {
                     launchGame()
@@ -777,6 +887,12 @@ class LauncherController(
         if (isPrivate) detectLegacyBuild()
         saveLegacyLog()
     }
+
+    /** The login portal in the game's Config.wtf, which it keeps using until a region is picked in Settings. */
+    fun gamePortal(): String? = configLines()?.let(::configPortal)
+
+    private fun configLines(): List<String>? =
+        files.product?.let { File(File(gamePath, it.flavorDir), "WTF/Config.wtf") }?.takeIf { it.isFile }?.let { runCatching { it.readLines() }.getOrNull() }
 
     private companion object {
         const val READY = "Ready to launch"

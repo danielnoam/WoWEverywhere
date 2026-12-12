@@ -50,10 +50,13 @@ object Routes {
 
 /** The app's own screens. Hosted by upstream's NavHost in place of `WoWForeverScreen`. */
 @Composable
-fun ForeverywhereApp(onLaunch: (appId: String) -> Unit) {
+fun ForeverywhereApp(
+    onPreparation: (String?, Float) -> Unit,
+    onLaunch: (appId: String) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val launcher = remember { LauncherController(context, scope, onLaunch) }
+    val launcher = remember { LauncherController(context, scope, onPreparation, onLaunch) }
     val nav = rememberNavController()
     var showLoginDialog by remember { mutableStateOf(false) }
     val addonsNow = remember(launcher.profile?.id, launcher.version, launcher.gamePath, launcher.files.product, launcher.legacy.root, launcher.curseForge) {
@@ -222,6 +225,19 @@ fun ForeverywhereApp(onLaunch: (appId: String) -> Unit) {
                 },
                 onDismiss = { appUpdateDismissed = true },
                 dismiss = "Later",
+            )
+        }
+        launcher.restartWarningDays?.let { days ->
+            FwDialog(
+                title = "Restart your device first",
+                message = "This device has been on for $days days. After about 50 days without a restart, the game's clock stops: the login buttons don't appear and the world looks frozen. Restart your device, then press Play.",
+                confirm = "Play anyway",
+                onConfirm = {
+                    launcher.restartWarningDays = null
+                    launcher.launchGame(confirmedUnsupported = true, confirmedRestart = true)
+                },
+                onDismiss = { launcher.restartWarningDays = null },
+                dismiss = "Not now",
             )
         }
         if (launcher.unsupportedDeviceWarning) {

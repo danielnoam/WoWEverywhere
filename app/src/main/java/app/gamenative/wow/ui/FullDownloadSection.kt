@@ -39,7 +39,7 @@ internal fun FullDownloadSection(launcher: LauncherController, state: InstallUiS
     val context = LocalContext.current
     val product = launcher.files.product ?: return
     val root = File(launcher.gamePath)
-    val complete = remember(launcher.gamePath, state) { FullDownloader.isComplete(root, product) }
+    val complete = remember(launcher.gamePath, state, launcher.isClearingData) { FullDownloader.isComplete(root, product) }
     val otherDownload = state.fullRequest == null && (state is InstallUiState.Running || state is InstallUiState.Paused)
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(state) {

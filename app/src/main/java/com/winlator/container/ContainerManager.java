@@ -7,7 +7,8 @@ import android.util.Log;
 // import com.winlator.R;
 import app.gamenative.R;
 import app.gamenative.utils.downloader.ContainerFilesDownloaderKt;
-import app.gamenative.utils.downloader.ProgressCallback;
+import app.gamenative.ui.components.BootComponentProgress;
+import app.gamenative.wow.install.ContainerRepair;
 import com.winlator.box86_64.Box86_64Preset;
 import com.winlator.contents.ContentsManager;
 import com.winlator.core.Callback;
@@ -24,6 +25,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.concurrent.Executors;
@@ -118,7 +120,15 @@ public class ContainerManager {
             data.put("id", containerId);
 
             File containerDir = new File(homeDir, ImageFs.USER+"-"+containerId);
-            if (!containerDir.mkdirs()) return null;
+            // A folder without a loaded container is setup that never finished. It would block this forever.
+            if (!hasContainer(containerId) && (containerDir.exists() || FileUtils.isSymlink(containerDir))) {
+                Log.w("ContainerManager", "Replacing container folder that can't be loaded: " + containerId);
+                ContainerRepair.INSTANCE.discard(containerDir);
+            }
+            if (!containerDir.mkdirs()) {
+                Log.w("ContainerManager", "Couldn't create container folder: " + containerDir);
+                return null;
+            }
 
             Container container = new Container(containerId);
             container.setRootDir(containerDir);
@@ -139,7 +149,7 @@ public class ContainerManager {
             containers.add(container);
             return container;
         }
-        catch (JSONException e) {
+        catch (JSONException | IOException e) {
             Log.e("ContainerManager", "Failed to create container: " + e);
         }
         return null;
@@ -318,11 +328,15 @@ public class ContainerManager {
         File srcDir = new File(wineInfo.path + "/lib/wine/" + srcName);
 
         File[] srcfiles = srcDir.listFiles(file -> file.isFile());
+        // WoW Forever ships Proton without its 32-bit Windows files (#89), so i386-windows may be empty or missing.
+        if (srcfiles == null) return;
 
         for (File file : srcfiles) {
             String dllName = file.getName();
-            if (dllName.equals("iexplore.exe") && wineInfo.isArm64EC() && srcName.equals("aarch64-windows"))
-                file = new File(wineInfo.path + "/lib/wine/" + "i386-windows/iexplore.exe");
+            if (dllName.equals("iexplore.exe") && wineInfo.isArm64EC() && srcName.equals("aarch64-windows")) {
+                File i386 = new File(wineInfo.path + "/lib/wine/" + "i386-windows/iexplore.exe");
+                if (i386.isFile()) file = i386;
+            }
             File dstFile = new File(containerDir, ".wine/drive_c/windows/" + dstName + "/" + dllName);
             if (dstFile.exists()) continue;
             if (onExtractFileListener != null ) {
@@ -362,14 +376,16 @@ public class ContainerManager {
                 selectedWfm[0].isFile() && selectedWfm[0].length() > 0;
     }
 
+    private File downloadContainerPattern(String componentId) {
+        BootComponentProgress progress = new BootComponentProgress(context, componentId);
+        File file = ContainerFilesDownloaderKt.ensureContainerFileAvailableBlocking(context, componentId, progress);
+        progress.prepare();
+        return file;
+    }
+
     private boolean extractContainerPatternCommonArchive(File containerDir, OnExtractFileListener onExtractFileListener) {
         Log.d("Extraction", "extracting container_pattern_common.tzst");
-        File componentFile = ContainerFilesDownloaderKt.ensureContainerFileAvailableBlocking(context, "container_pattern_common", new ProgressCallback() {
-            @Override
-            public void onProgress(float progress) {
-                Log.d("Extraction", "Downloading container_pattern_common: " + (int)(progress * 100) + "%");
-            }
-        });
+        File componentFile = downloadContainerPattern("container_pattern_common");
 
         if (componentFile == null) {
             Log.d("Extraction", "Using bundled asset for container_pattern_common");
@@ -384,12 +400,7 @@ public class ContainerManager {
         WineInfo wineInfo = WineInfo.fromIdentifier(context, contentsManager, wineVersion);
         if (WineInfo.isMainWineVersion(wineVersion)) {
             Log.d("Extraction", "extracting container_pattern_gamenative.tzst");
-            File componentFile = ContainerFilesDownloaderKt.ensureContainerFileAvailableBlocking(context, "container_pattern_gamenative", new ProgressCallback() {
-                @Override
-                public void onProgress(float progress) {
-                    Log.d("Extraction", "Downloading container_pattern_gamenative: " + (int)(progress * 100) + "%");
-                }
-            });
+            File componentFile = downloadContainerPattern("container_pattern_gamenative");
             boolean result;
             if (componentFile == null) {
                 Log.d("Extraction", "Using bundled asset for container_pattern_gamenative");
@@ -427,12 +438,7 @@ public class ContainerManager {
             boolean result = false;
 
             try {
-                File componentFile = ContainerFilesDownloaderKt.ensureContainerFileAvailableBlocking(context, containerPatternId, new ProgressCallback() {
-                    @Override
-                    public void onProgress(float progress) {
-                        Log.d("Extraction", "Downloading " + containerPatternId + ": " + (int)(progress * 100) + "%");
-                    }
-                });
+                File componentFile = downloadContainerPattern(containerPatternId);
 
                 if (componentFile == null) {
                     Log.d("Extraction", "Using bundled asset for " + containerPatternId);

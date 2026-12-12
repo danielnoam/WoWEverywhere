@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.gamenative.ui.screen.wow.GamePath
 import app.gamenative.utils.StorageUtils
+import app.gamenative.wow.install.GameData
 import app.gamenative.wow.product.GameInstall
 import app.gamenative.wow.product.InstallScanner
 import app.gamenative.wow.ui.components.FwButton
@@ -44,6 +46,10 @@ fun GameFilesScreen(launcher: LauncherController, onBack: () -> Unit, onInstall:
         } else {
             launcher.useGameRoot(root.absolutePath)
         }
+    }
+
+    LaunchedEffect(launcher.gamePath) {
+        if (!launcher.isClearingData) withContext(Dispatchers.IO) { runCatching { GameData.finishClearing(File(launcher.gamePath)) } }
     }
 
     FwPage("Game files", onBack) {
@@ -84,7 +90,10 @@ fun GameFilesScreen(launcher: LauncherController, onBack: () -> Unit, onInstall:
             )
         }
 
-        if (!launcher.filesMissing) FullDownloadSection(launcher, install, onOpenOvernight)
+        if (!launcher.filesMissing) {
+            FullDownloadSection(launcher, install, onOpenOvernight)
+            ClearGameDataSection(launcher, install)
+        }
 
         FwSection("Find an existing copy") {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

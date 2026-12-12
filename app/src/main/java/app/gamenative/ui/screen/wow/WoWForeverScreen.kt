@@ -48,6 +48,7 @@ import app.gamenative.utils.AppUpdater
 import app.gamenative.utils.StorageUtils
 import app.gamenative.utils.renderReleaseNotes
 import app.gamenative.wow.product.WowProduct
+import app.gamenative.wow.product.GameRegion
 import app.gamenative.wow.product.GameRegions
 import app.gamenative.wow.product.RenderSize
 import app.gamenative.wow.product.RenderSizes
@@ -213,7 +214,7 @@ fun WoWForeverScreen(
             try {
                 val screenSize = fitScreenSizeToWindow(context, gpu.screenSize)
                 val containerId = withContext(Dispatchers.IO) {
-                    prepareLaunch(context, File(gamePath), product, gpu, screenSize) { msg ->
+                    prepareLaunch(context, File(gamePath), product, gpu, screenSize) { msg, _ ->
                         scope.launch(Dispatchers.Main) { statusText = msg }
                     }
                 }
@@ -304,7 +305,7 @@ fun WoWForeverScreen(
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    WowClientDownloader.updateGame(File(gamePath), product, target) { msg ->
+                    WowClientDownloader.updateGame(context, File(gamePath), product, target) { msg, _ ->
                         scope.launch(Dispatchers.Main) { updateStatusText = msg }
                     }
                 }
@@ -889,17 +890,46 @@ internal class StorageAccessDeniedException(cause: Throwable) : Exception(cause)
 internal fun Throwable.isPermissionDenied() =
     message?.let { "EPERM" in it || "Operation not permitted" in it } == true
 
-private const val DEFAULT_DRIVER = "Turnip-WoW-scheduler-test"
-private const val ADRENO_8XX_DRIVER = "Turnip-V32-RP6sched"
+internal const val DEFAULT_DRIVER = "Turnip-WoW-scheduler-test"
+internal const val ADRENO_8XX_DRIVER = "Turnip-V32-RP6sched"
+
 private const val PROTON_VERSION = "proton-11.0-90624-arm64ec"
 private const val DXVK_VERSION = "2.4.1-wow-aarch64-test"
 
 internal data class GpuProfile(val driver: String, val tuDebug: String, val screenSize: String, val label: String, val edition: String) {
     companion object {
-        fun detect(context: Context) = if (isAdreno8xxDevice(context)) {
-            GpuProfile(ADRENO_8XX_DRIVER, "noconform,sysmem", "1280x720", "Adreno 8xx", "Snapdragon 8 Elite / Adreno 8xx")
-        } else {
-            GpuProfile(DEFAULT_DRIVER, "noconform", "1920x1080", "Adreno 740", "Snapdragon 8 Series / Adreno 740")
+        val ADRENO_740 = GpuProfile(DEFAULT_DRIVER, "noconform", "1920x1080", "Adreno 740", "Snapdragon 8 Series / Adreno 740")
+        val ADRENO_8XX = GpuProfile(ADRENO_8XX_DRIVER, "noconform,sysmem", "1280x720", "Adreno 8xx", "Snapdragon 8 Elite / Adreno 8xx")
+
+        /**
+         * Adreno 722 (Retroid Pocket Duo's CQ7790S): the device's own driver ("System"), because the Turnip builds
+         * we ship don't see this GPU at all, so WoW found no usable graphics card (upstream #65).
+         */
+        val ADRENO_722 = GpuProfile("System", "", "1280x720", "Adreno 722", "Adreno 722")
+
+        /**
+         * Adreno 850 and newer (RedMagic 12 Pro): the device's own driver ("System"). Turnip V32 doesn't know these GPUs,
+         * so WoW said the 3D accelerator isn't supported (#76, #78); the Adreno 840 still runs on V32.
+         */
+        val ADRENO_85X = GpuProfile("System", "", "1280x720", "Adreno 850", "Adreno 850 or newer")
+
+        /**
+         * Adreno 750 (Snapdragon 8 Gen 3, e.g. Galaxy S24 Ultra): same driver and flags as the 740, since the bundled
+         * Turnip knows the chip. 720p like the other phone profiles: these phones have no fan and throttle at 1080p.
+         */
+        val ADRENO_750 = GpuProfile(DEFAULT_DRIVER, "noconform", "1280x720", "Adreno 750", "Snapdragon 8 Gen 3 / Adreno 750")
+
+        fun detect(context: Context) = when {
+            isAdreno85x(runCatching { GPUInformation.getRenderer(context) }.getOrNull().orEmpty()) -> ADRENO_85X
+            isAdreno8xxDevice(context) -> ADRENO_8XX
+            isAdreno750Device(context) -> ADRENO_750
+            isAdreno722(runCatching { GPUInformation.getRenderer(context) }.getOrNull().orEmpty()) -> ADRENO_722
+            else -> ADRENO_740
+        }
+
+        private fun isAdreno750Device(context: Context): Boolean {
+            if (GPUInformation.isAdreno750(context)) return true
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL.contains("SM8650", ignoreCase = true)
         }
 
         private fun isAdreno8xxDevice(context: Context): Boolean = isAdreno8xx(
@@ -919,6 +949,27 @@ internal fun isAdreno8xx(renderer: String, socModel: String, hardware: String): 
     Regex("""adreno\D*8\d\d""", RegexOption.IGNORE_CASE).containsMatchIn(renderer) ||
         listOf("SM8735", "SM8750", "SM8845", "SM8850").any { socModel.contains(it, ignoreCase = true) } ||
         hardware.contains("sun", ignoreCase = true)
+
+/** The display socket Wine connects to: TMPDIR (imagefs/usr/tmp) + /.X11-unix/X0. */
+internal fun xSocketPath(imageFsRoot: File) = "${imageFsRoot.path}/usr/tmp/.X11-unix/X0"
+
+/** A Unix socket path has to fit in sun_path: 108 bytes with the closing NUL. */
+internal fun fitsSocketPath(path: String) = path.toByteArray(Charsets.UTF_8).size <= 107
+
+/**
+ * On an SD card set up as internal storage (/mnt/expand/<id>/...) the game's display socket path is too long for
+ * Linux, so the game would close as it opens its window (upstream #70). Say so instead.
+ */
+private fun checkNotOnAdoptedStorage(context: Context) = check(fitsSocketPath(xSocketPath(ImageFs.find(context).rootDir))) {
+    "The game can't start while the app is installed on an SD card set up as internal storage: the paths there are too long for the game's window. " +
+        "Move the app to the phone's own storage (Android Settings, Apps, this app, Storage, Change) and try again."
+}
+
+/** An Adreno 850 to 899, from the renderer name ("Adreno (TM) 850"). */
+internal fun isAdreno85x(renderer: String): Boolean = Regex("""adreno\D*8[5-9]\d\b""", RegexOption.IGNORE_CASE).containsMatchIn(renderer)
+
+/** An Adreno 722, from the renderer name ("Adreno (TM) 722"). */
+internal fun isAdreno722(renderer: String): Boolean = Regex("""adreno\D*722\b""", RegexOption.IGNORE_CASE).containsMatchIn(renderer)
 
 /**
  * Reshapes the GPU's 16:9 render budget to the current window's aspect ratio so the game fills
@@ -960,8 +1011,12 @@ internal fun prepareLaunch(
     product: WowProduct,
     gpu: GpuProfile,
     screenSize: String,
-    onStatus: (String) -> Unit,
+    onProgress: (String, Float) -> Unit,
 ): String {
+    val onStatus: (String) -> Unit = { onProgress(it, -1f) }
+    // On an SD card set up as internal storage (/mnt/expand/<id>/...) the game's display socket path is too long for
+    // Linux, so the game would close as it opens its window (#70). Say so instead.
+    checkNotOnAdoptedStorage(context)
     installBundledComponents(context, onStatus)
 
     check(File(gameRoot, BUILD_INFO).exists()) { "Missing $BUILD_INFO in $gameRoot. Copy it from your WoW install." }
@@ -979,7 +1034,9 @@ internal fun prepareLaunch(
     }
     if (!arm64Exe.exists()) {
         try {
-            WowClientDownloader.download(gameRoot, product, onStatus)
+            WowClientDownloader.download(context, gameRoot, product, onProgress)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (!arm64Exe.exists()) throw IllegalStateException("Couldn't download ${product.armExe}: ${e.message}", e)
             Timber.w(e, "Client update check failed, launching the existing ${product.armExe}")
@@ -988,7 +1045,9 @@ internal fun prepareLaunch(
 
     onStatus("Configuring ${gpu.label} container...")
     val containerManager = ContainerManager(context)
-    val config = containerConfig(gameRoot, product, gpu, screenSize)
+    val launchGpu = app.gamenative.wow.GraphicsDrivers.applyTo(context, gpu)
+    Timber.i("Graphics driver: ${launchGpu.driver}${if (launchGpu.driver != gpu.driver) " (picked in Settings)" else ""}")
+    val config = containerConfig(gameRoot, product, launchGpu, screenSize)
     val container = containerManager.getContainerById(CONTAINER_ID)
     if (container == null) {
         onStatus("Creating prefix environment (first boot)...")
@@ -1000,7 +1059,7 @@ internal fun prepareLaunch(
     check(containerManager.hasContainer(CONTAINER_ID)) { "Container creation failed. Check system storage and logs." }
     containerManager.getContainerById(CONTAINER_ID)?.let {
         hideMouseToggle(it)
-        applyFrameGeneration(context, it)
+        applyFrameGeneration(context, it, File(gameRoot, "${product.flavorDir}/Logs/gx.log"))
         it.saveData()
     }
     return CONTAINER_ID
@@ -1015,6 +1074,7 @@ internal fun prepareLegacyLaunch(
     screenSize: String,
     onStatus: (String) -> Unit,
 ): String {
+    checkNotOnAdoptedStorage(context)
     installBundledComponents(context, onStatus)
     val root = File(settings.root)
     val exe = LegacyClient.exe(root)
@@ -1029,7 +1089,7 @@ internal fun prepareLegacyLaunch(
     }
 
     onStatus("Configuring legacy container...")
-    val config = baseContainerConfig(LEGACY_CONTAINER_ID, "WoW Private Server", root, gpu, screenSize).apply {
+    val config = baseContainerConfig(LEGACY_CONTAINER_ID, "WoW Private Server", root, app.gamenative.wow.GraphicsDrivers.applyTo(context, gpu), screenSize).apply {
         put("dxwrapper", settings.renderer.dxwrapper)
         put("dxwrapperConfig", Container.DEFAULT_DXWRAPPERCONFIG)
         put("executablePath", "G:\\${exe.name}")
@@ -1077,7 +1137,7 @@ private fun containerConfig(gameRoot: File, product: WowProduct, gpu: GpuProfile
     }
 
 /** Frame generation follows Settings; the in-game menu's own LSFG choices stay in the container. */
-private fun applyFrameGeneration(context: Context, container: Container) {
+private fun applyFrameGeneration(context: Context, container: Container, gxLog: File? = null) {
     val fg = app.gamenative.wow.FrameGeneration
     // A Lossless.dll without the shaders makes the frame generation layer close the game, so it's left out (from upstream).
     val armed = fg.isArmed(context) && (fg.hasShaders(context) || run {
@@ -1086,7 +1146,14 @@ private fun applyFrameGeneration(context: Context, container: Container) {
             "Frame generation is off for this session: your Lossless.dll doesn't have the shaders it needs. Choose another in Settings.",
         )
         false
+    }) && (gxLog == null || !fg.sitsOutAfterRebuildCrash(context, gxLog) || run {
+        Timber.w("Frame generation skipped: the last start crashed while the game rebuilt its graphics device")
+        app.gamenative.ui.util.SnackbarManager.show(
+            "Frame generation is off for this start: the game crashed last time while applying a graphics update. It's back on next time.",
+        )
+        false
     })
+    if (gxLog != null) fg.setUsedLastLaunch(context, armed)
     container.putExtra(app.gamenative.utils.LsfgVkManager.EXTRA_ARMED, armed.toString())
 }
 
@@ -1117,14 +1184,50 @@ private fun baseContainerConfig(id: String, name: String, gameRoot: File, gpu: G
 
 private const val GX_API_LINE = "SET gxApi \"D3D11\""
 
+/**
+ * Answers the game's first-start Screen Narrator prompt, which otherwise sits in front of the login
+ * screen and stops login.txt auto-login (found on device by upstream). Added once; a player's own choice stays.
+ */
+private val NARRATOR_KEYS = setOf("showScreenNarrationDialog", "accessibilityScreenNarrationEnabled")
+
+/**
+ * A client setting Blizzard's servers started sending WoW Forever on 2026-11-11. The first time the game gets it, it
+ * rebuilds its graphics device to apply it and then saves it to Config.wtf. The frame-generation layer didn't survive
+ * that rebuild, so with frame generation on the game crashed at every start before it could save it (#46). Starting with
+ * the current value already saved skips the rebuild. If Blizzard changes the value the game just rebuilds once more,
+ * and [FrameGeneration.sitsOutAfterRebuildCrash] covers that start.
+ */
+private const val WORK_OPTIMS_KEY = "ClientSettings_WORK_OPTIMS_BY_API_MASK"
+internal const val WORK_OPTIMS_LINE = "SET $WORK_OPTIMS_KEY \"16001,0xe,0x0,0x1ff\""
+
 /** Retail only gets what it needs to start and use a controller; the rest is a Classic-era handheld preset. */
-private val RETAIL_DEFAULTS = setOf("portal", "agentUID", "gxApi", "textLocale", "audioLocale", "GamePadEnable", "InputDeviceInterfaceStyle")
+private val RETAIL_DEFAULTS = setOf("portal", "agentUID", "gxApi", "textLocale", "audioLocale", "GamePadEnable", "InputDeviceInterfaceStyle") + NARRATOR_KEYS
+
+/**
+ * The text language to give the game for [locale]. With Italian text, client 1.60.1.70862 stops at start-up with
+ * ERROR #134 "Failed to download required build info asset" (issue #22), so it gets English. Italian audio works.
+ */
+internal fun gameTextLocale(locale: String) = if (locale.equals(BROKEN_TEXT_LOCALE, ignoreCase = true)) "enUS" else locale
+
+private const val BROKEN_TEXT_LOCALE = "itIT"
+private const val TEXT_LOCALE = "SET textLocale "
+private const val AUDIO_LOCALE = "SET audioLocale "
+
+/** The text language set in Config.wtf [lines], or null if there is none. */
+internal fun configTextLocale(lines: List<String>): String? = configValue(lines, TEXT_LOCALE)
+
+/** The login portal set in Config.wtf [lines] ("US", "EU", ...), or null if there is none. */
+internal fun configPortal(lines: List<String>): String? = configValue(lines, "SET portal ")
+
+private fun configValue(lines: List<String>, prefix: String): String? =
+    lines.lastOrNull { it.trim().startsWith(prefix, ignoreCase = true) }
+        ?.substringAfter('"', "")?.substringBefore('"')?.takeIf { it.isNotEmpty() }
 
 private fun configDefaults(product: WowProduct, locale: String, portal: String) = linkedMapOf(
     "portal" to "\"$portal\"",
     "agentUID" to "\"${product.code}\"",
     "gxApi" to "\"D3D11\"",
-    "textLocale" to "\"$locale\"",
+    "textLocale" to "\"${gameTextLocale(locale)}\"",
     "audioLocale" to "\"$locale\"",
     "gxMaximize" to "\"1\"",
     "graphicsQuality" to "\"0\"",
@@ -1170,7 +1273,8 @@ private fun ensureGameConfig(root: File, product: WowProduct, screenSize: String
         installLocale(root, product),
         installPortal(root, product),
         forcePortal = GameRegions.chosen != null,
-        gameAccount = app.gamenative.wow.product.GameAccounts.chosen?.let(app.gamenative.wow.product.GameAccounts::name),
+        gameAccount = app.gamenative.wow.product.GameAccounts.chosen,
+        forceLocale = app.gamenative.wow.product.GameLanguages.chosen != null,
     ) ?: return
     configWtf.parentFile?.mkdirs()
     configWtf.writeText(updated.joinToString("\n") + "\n")
@@ -1192,37 +1296,63 @@ internal fun buildConfigWtf(
     portal: String = product.portal,
     forcePortal: Boolean = false,
     gameAccount: String? = null,
+    forceLocale: Boolean = false,
 ): List<String>? {
     if (existing == null) {
         val defaults = configDefaults(product, locale, portal) + RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
-        return defaults.entries.map { "SET ${it.key} ${it.value}" } + listOfNotNull(gameAccount?.let { accountListLine(null, it) })
+        return defaults.entries.map { "SET ${it.key} ${it.value}" } +
+            listOfNotNull(gameAccount?.let { accountListLine(null, it) }, WORK_OPTIMS_LINE.takeIf { product == WowProduct.FOREVER })
     }
+    // Only added when missing: a value the game saved from the server is newer than ours.
+    val missingWorkOptims = product == WowProduct.FOREVER &&
+        existing.none { it.trim().startsWith("SET $WORK_OPTIMS_KEY ", ignoreCase = true) }
     val accountLine = gameAccount?.let { account -> accountListLine(existing.lastOrNull { it.startsWith(ACCOUNT_LIST, ignoreCase = true) }, account) }
     val staleAccount = accountLine != null && existing.none { it == accountLine }
+    // Without a pick the game's saved list goes, so it picks again: a saved list broke the next login with
+    // BLZ51914400, and clearing it (by editing the username) let the same login through (#62).
+    val savedAccountList = gameAccount == null && existing.any { it.startsWith(ACCOUNT_LIST, ignoreCase = true) }
     val staleResolutionKeys = RESOLUTION_KEYS.filter { key -> existing.none { it == "SET $key \"$screenSize\"" } }
     // A config carried over from another product (e.g. beta to launch) gets this product's portal and agent.
     // Once the player has picked a region ([forcePortal]) the portal follows it; before that a hand-edited one stays.
     val portalLine = "SET portal \"$portal\""
     val missingPortal = existing.none { it.startsWith("SET portal ", ignoreCase = true) }
-    val wrongPortal = forcePortal && existing.any { it.startsWith("SET portal ", ignoreCase = true) && it != portalLine }
+    // A "TW" portal is a login server that doesn't exist (Taiwan uses KR), so it's replaced even if hand-edited.
+    val deadPortal = existing.any { it.trim().equals(DEAD_PORTAL_LINE, ignoreCase = true) }
+    val newPortalLine = if (forcePortal) portalLine else "SET portal \"${GameRegion.TW.portal}\""
+    val wrongPortal = (forcePortal || deadPortal) && existing.any { it.startsWith("SET portal ", ignoreCase = true) && it != newPortalLine }
     val agentLine = "SET agentUID \"${product.code}\""
     val wrongAgent = existing.any { it.startsWith("SET agentUID ", ignoreCase = true) && it != agentLine }
-    if (existing.any { it == GX_API_LINE } && staleResolutionKeys.isEmpty() && !missingPortal && !wrongPortal && !wrongAgent && !staleAccount) return null
+    val missingNarrator = NARRATOR_KEYS.filter { key -> existing.none { it.startsWith("SET $key ", ignoreCase = true) } }
+    val brokenText = configTextLocale(existing)?.equals(BROKEN_TEXT_LOCALE, ignoreCase = true) == true
+    // Once a language is picked in Settings, the game's text and audio follow the install's language, which a repair
+    // moved to the pick (#63). Until then a language set in the game stays.
+    val textLine = "$TEXT_LOCALE\"${gameTextLocale(locale)}\""
+    val audioLine = "$AUDIO_LOCALE\"$locale\""
+    val wrongLocale = forceLocale && (existing.none { it.trim() == textLine } || existing.none { it.trim() == audioLine })
+    if (existing.any { it == GX_API_LINE } && staleResolutionKeys.isEmpty() && !missingPortal && !wrongPortal && !wrongAgent && missingNarrator.isEmpty() && !staleAccount && !savedAccountList && !brokenText && !wrongLocale && !missingWorkOptims) return null
     return existing.filterNot { line ->
         line.startsWith("SET gxApi ", ignoreCase = true) ||
             (wrongPortal && line.startsWith("SET portal ", ignoreCase = true)) ||
             (wrongAgent && line.startsWith("SET agentUID ", ignoreCase = true)) ||
-            (staleAccount && line.startsWith(ACCOUNT_LIST, ignoreCase = true)) ||
+            ((staleAccount || savedAccountList) && line.startsWith(ACCOUNT_LIST, ignoreCase = true)) ||
+            ((brokenText || wrongLocale) && line.trim().startsWith(TEXT_LOCALE, ignoreCase = true)) ||
+            (wrongLocale && line.trim().startsWith(AUDIO_LOCALE, ignoreCase = true)) ||
             staleResolutionKeys.any { line.startsWith("SET $it ", ignoreCase = true) }
     } + listOfNotNull(
         GX_API_LINE,
-        portalLine.takeIf { missingPortal || wrongPortal },
+        portalLine.takeIf { missingPortal },
+        newPortalLine.takeIf { wrongPortal },
         agentLine.takeIf { wrongAgent },
         accountLine.takeIf { staleAccount },
-    ) + staleResolutionKeys.map { "SET $it \"$screenSize\"" }
+        "$TEXT_LOCALE\"${gameTextLocale(BROKEN_TEXT_LOCALE)}\"".takeIf { brokenText && !wrongLocale },
+        textLine.takeIf { wrongLocale },
+        audioLine.takeIf { wrongLocale },
+        WORK_OPTIMS_LINE.takeIf { missingWorkOptims },
+    ) + staleResolutionKeys.map { "SET $it \"$screenSize\"" } + missingNarrator.map { "SET $it \"0\"" }
 }
 
-private const val ACCOUNT_LIST = "SET accountList "
+private const val ACCOUNT_LIST = app.gamenative.wow.product.GameAccounts.ACCOUNT_LIST
+private const val DEAD_PORTAL_LINE = "SET portal \"TW\""
 
 /**
  * The game's account list ([existing], e.g. `SET accountList "WoW1|!WoW2|"`) with [account] marked by `!`
@@ -1230,8 +1360,7 @@ private const val ACCOUNT_LIST = "SET accountList "
  * other accounts are kept, and [account] is added if the game hasn't seen it.
  */
 internal fun accountListLine(existing: String?, account: String): String {
-    val names = existing?.substringAfter('"', "")?.substringBeforeLast('"', "")
-        ?.split('|')?.map { it.trim().removePrefix("!") }?.filter { it.isNotEmpty() }.orEmpty()
+    val names = app.gamenative.wow.product.GameAccounts.namesInLine(existing)
     val all = if (names.any { it.equals(account, ignoreCase = true) }) names else names + account
     return ACCOUNT_LIST + "\"" + all.joinToString("") { (if (it.equals(account, ignoreCase = true)) "!" else "") + it + "|" } + "\""
 }
@@ -1248,7 +1377,7 @@ internal fun installLocale(root: File, product: WowProduct): String =
 internal fun installPortal(root: File, product: WowProduct): String {
     if (product == WowProduct.BETA) return product.portal
     val branch = app.gamenative.wow.product.BuildInfo.read(root)?.active(product)?.get("Branch")
-    return GameRegions.chosen?.portal ?: branch?.takeIf { it.length == 2 }?.uppercase() ?: product.portal
+    return GameRegions.chosen?.portal ?: GameRegion.fromCode(branch)?.portal ?: branch?.takeIf { it.length == 2 }?.uppercase() ?: product.portal
 }
 
 private val RESOLUTION_KEYS = listOf("gxFullscreenResolution", "gxWindowedResolution")

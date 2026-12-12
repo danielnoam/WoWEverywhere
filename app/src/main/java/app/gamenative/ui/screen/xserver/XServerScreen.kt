@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -105,12 +107,15 @@ import app.gamenative.ui.component.parsePositiveFpsLimit
 import app.gamenative.ui.data.PerformanceHudConfig
 import app.gamenative.ui.data.PerformanceHudSize
 import app.gamenative.ui.data.XServerState
+import app.gamenative.GameSessionService
+import app.gamenative.ui.components.BootComponentProgress
 import app.gamenative.ui.widget.PerformanceHudView
 import app.gamenative.utils.AssetUtils
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.downloader.CoreDriverDownloader
 import app.gamenative.utils.LsfgQuickMenuHelper
 import app.gamenative.utils.LsfgVkManager
+import app.gamenative.utils.MachineIdentityApply
 import app.gamenative.utils.downloader.DXWrapperDownloader
 import app.gamenative.utils.downloader.GraphicsDriverDownloader
 import app.gamenative.utils.BrightnessManager
@@ -179,6 +184,7 @@ import com.winlator.xenvironment.components.VirGLRendererComponent
 import com.winlator.xenvironment.components.VortekRendererComponent
 import com.winlator.xenvironment.components.XServerComponent
 import com.winlator.xserver.Keyboard
+import com.winlator.xserver.Pointer
 import com.winlator.xserver.Property
 import com.winlator.xserver.ScreenInfo
 import com.winlator.xserver.ShmFramePacer
@@ -189,6 +195,8 @@ import com.winlator.xserver.extensions.PresentExtension
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -557,7 +565,8 @@ fun XServerScreen(
     }
     fun shouldShowMouseCursor(): Boolean {
         return !container.isDisableMouseInput &&
-            (!container.isTouchscreenMode || currentGestureConfig.showCursorInTouchscreenMode)
+            (!container.isTouchscreenMode || currentGestureConfig.showCursorInTouchscreenMode) &&
+            xServerView?.getxServer()?.isCursorAutoHidden != true
     }
     fun applyMouseCursorVisibility() {
         xServerView?.renderer?.setCursorVisible(shouldShowMouseCursor())
@@ -1150,6 +1159,15 @@ fun XServerScreen(
                 true
             }
 
+            // Pastes the Android clipboard into the game's focused text box, such as an addon's import box (#84).
+            QuickMenuAction.PASTE -> {
+                val pasted = imeInputReceiver?.pasteFromClipboard() == true
+                app.gamenative.ui.util.SnackbarManager.show(
+                    context.getString(if (pasted) R.string.fw_paste_pasting else R.string.fw_paste_nothing),
+                )
+                true
+            }
+
             QuickMenuAction.INPUT_CONTROLS -> {
                 if (areControlsVisible) {
                     hideInputControls()
@@ -1476,9 +1494,12 @@ fun XServerScreen(
         exit(xServerView!!.getxServer().winHandler, frameRating, container, appId, onExit, navigateBack, "activity_destroyed")
     }
     val onKeyEvent: (AndroidEvent.KeyEvent) -> Boolean = {
-        val isKeyboard = Keyboard.isKeyboardDevice(it.event.device)
-        val isPhysicalKeyboard = isKeyboard && it.event.device?.isVirtual != true
+        val keyEvent = it.event
         val isGamepad = ExternalController.isGameController(it.event.device)
+        // Keys from an external non-keyboard device (an MMO mouse's side buttons, #99) go to the game as keys too.
+        val isKeyboard = Keyboard.isKeyboardDevice(it.event.device) ||
+            (!isGamepad && Keyboard.isExternalKeySource(it.event.device))
+        val isPhysicalKeyboard = isKeyboard && it.event.device?.isVirtual != true
         val waitingForManualResume =
             manualResumeMode &&
                 PluviaApp.isOverlayPaused &&
@@ -1486,7 +1507,23 @@ fun XServerScreen(
                 !keepPausedForEditor
         // logD("onKeyEvent(${it.event.device.sources})\n\tisGamepad: $isGamepad\n\tisKeyboard: $isKeyboard\n\t${it.event}")
 
-        if (waitingForManualResume) {
+        // Android turns a mouse's side buttons into Back and Forward keys, and Back opened the quick menu (#99).
+        // From a mouse they go to the game as its side buttons instead.
+        val mouseSideButton = when (it.event.keyCode) {
+            KeyEvent.KEYCODE_BACK -> Pointer.Button.BUTTON_BACK
+            KeyEvent.KEYCODE_FORWARD -> Pointer.Button.BUTTON_FORWARD
+            else -> null
+        }?.takeIf { !isGamepad && keyEvent.device?.supportsSource(InputDevice.SOURCE_MOUSE) == true }
+
+        if (mouseSideButton != null) {
+            val inGame = !waitingForManualResume && !showQuickMenu && !showElementEditor && !keepPausedForEditor && !isEditMode
+            when (it.event.action) {
+                KeyEvent.ACTION_DOWN -> if (inGame && it.event.repeatCount == 0) xServerView?.getxServer()?.injectPointerButtonPress(mouseSideButton)
+                // Always released, so a menu opening mid-press can't leave it held.
+                KeyEvent.ACTION_UP -> xServerView?.getxServer()?.injectPointerButtonRelease(mouseSideButton)
+            }
+            true
+        } else if (waitingForManualResume) {
             when (it.event.keyCode) {
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_BUTTON_A,
@@ -1519,6 +1556,7 @@ fun XServerScreen(
         } else {
             var handled = false
             if (isGamepad) {
+                xServerView!!.getxServer().noteGamepadInput()
                 val winHandler = xServerView!!.getxServer().winHandler
                 if (it.event.action == KeyEvent.ACTION_DOWN && it.event.repeatCount == 0 &&
                     ControllerManager.getInstance().noteGamepadButton(it.event.device.id)
@@ -1578,6 +1616,7 @@ fun XServerScreen(
         } else {
             var handled = false
             if (isGamepad && it.event != null) {
+                xServerView!!.getxServer().noteGamepadInput()
                 val winHandler = xServerView!!.getxServer().winHandler
                 ControllerManager.getInstance().noteGamepadActivity(it.event)
                 val assignedSlot = ControllerManager.getInstance().getSlotForDevice(it.event.device.id)
@@ -1910,6 +1949,8 @@ fun XServerScreen(
                     }
                 }
                 getxServer().renderer = renderer
+                // Gamepad input hides the cursor, pointer input shows it again (#107).
+                getxServer().setCursorAutoHideListener { Handler(Looper.getMainLooper()).post { applyMouseCursorVisibility() } }
                 PluviaApp.touchpadView = TouchpadView(context, getxServer(), PrefManager.getBoolean("capture_pointer_on_external_mouse", true))
                 PluviaApp.touchpadView?.setMoveCursorToTouchpoint(PrefManager.getBoolean("move_cursor_to_touchpoint", false))
 
@@ -2237,6 +2278,7 @@ fun XServerScreen(
                                 onGameLaunchError,
                                 isOffline,
                             )
+                            GameSessionService.ensureStarted(context.applicationContext)
 
                             if (!PluviaApp.isActivityInForeground && !neverSuspend) {
                                 PluviaApp.xEnvironment?.onPause()
@@ -3579,6 +3621,11 @@ private fun setupXEnvironment(
     val contentsManager = ContentsManager(context)
     contentsManager.syncContents()
     envVars.put("LC_ALL", lc_all)
+    // Xlib turns a key's keysym into text in the X locale's charset, and the container has no X locale data, so it
+    // could only produce ASCII: accented letters typed on the on-screen keyboard (ã, é, ç) reached Wine as nothing
+    // ("não" became "no", #38). With Latin-1, Wine gets the byte and maps it to the letter itself; keysyms above
+    // U+00FF (Cyrillic and the rest) still get no bytes from Xlib and keep going through Wine's own Unicode mapping.
+    envVars.put("_XKB_CHARSET", "ISO8859-1")
     envVars.put("MESA_DEBUG", "silent")
     envVars.put("MESA_NO_ERROR", "1")
     envVars.put("WINEPREFIX", imageFs.wineprefix)
@@ -4061,8 +4108,8 @@ private suspend fun setupWineSystemFiles(
             val windowsDir = File(imageFs.rootDir, ImageFs.WINEPREFIX + "/drive_c/windows")
 
             // Download or use cached/bundled openal component
-            val openalFile = WinComponentDownloader.ensureWinComponentAvailable(context, "openal") { progress ->
-                Timber.d("Downloading openal component: ${(progress * 100).toInt()}%")
+            val openalFile = downloadBootComponent(context, "OpenAL") { progress ->
+                WinComponentDownloader.ensureWinComponentAvailable(context, "openal", progress)
             }
 
             if (openalFile == null) {
@@ -4099,6 +4146,10 @@ private suspend fun setupWineSystemFiles(
         container.putExtra("startupSelection", startupSelection)
         containerDataChanged = true
     }
+
+    // Own stable machine identity (MachineGuid, computer name, volume serial) in the WoW prefix. After
+    // everything above, so refreshSkeleton / component extraction can never leave the shared defaults.
+    MachineIdentityApply.applyToContainer(context, container)
 
     if (containerDataChanged) container.saveData()
 }
@@ -4177,6 +4228,21 @@ private fun refreshComponentsFiles(context: Context) {
     )
 }
 
+private suspend fun downloadBootComponent(
+    context: Context,
+    component: String,
+    download: suspend ((Float) -> Unit) -> File?,
+): File? {
+    val launchContext = currentCoroutineContext()
+    val progress = BootComponentProgress(context, component)
+    val file = download { fraction ->
+        launchContext.ensureActive()
+        progress.onProgress(fraction)
+    }
+    progress.prepare()
+    return file
+}
+
 /**
  * Helper function to extract a graphics driver component, downloading if needed (modern variant)
  * or using bundled assets (legacy variant).
@@ -4187,8 +4253,8 @@ private suspend fun extractGraphicsDriverComponent(
     rootDir: File,
     onExtractFileListener: OnExtractFileListener? = null
 ) {
-    val componentFile = GraphicsDriverDownloader.ensureGraphicsDriverAvailable(context, componentId) { progress ->
-        Timber.d("Downloading graphics driver $componentId: ${(progress * 100).toInt()}%")
+    val componentFile = downloadBootComponent(context, componentId) { progress ->
+        GraphicsDriverDownloader.ensureGraphicsDriverAvailable(context, componentId, progress)
     }
 
     if (componentFile == null) {
@@ -4235,8 +4301,8 @@ private suspend fun extractDXWrapperComponent(
     windowsDir: File,
     onExtractFileListener: OnExtractFileListener?
 ) {
-    val componentFile = DXWrapperDownloader.ensureDXWrapperAvailable(context, componentId) { progress ->
-        Timber.d("Downloading dxwrapper $componentId: ${(progress * 100).toInt()}%")
+    val componentFile = downloadBootComponent(context, componentId) { progress ->
+        DXWrapperDownloader.ensureDXWrapperAvailable(context, componentId, progress)
     }
 
     if (componentFile == null) {
@@ -4462,10 +4528,8 @@ private suspend fun extractWinComponentFiles(
             // Note: GameNative do not bundle directinput and directinput8 dlls, need to skip them and use wine/proton dll instead
             if (useNative && (identifier != "directinput8" && identifier != "directinput")) {
                 // Download or use cached/bundled wincomponent
-                val componentFile = WinComponentDownloader.ensureWinComponentAvailable(
-                    context, identifier
-                ) { progress ->
-                    Timber.d("Downloading wincomponent $identifier: ${(progress * 100).toInt()}%")
+                val componentFile = downloadBootComponent(context, identifier) { progress ->
+                    WinComponentDownloader.ensureWinComponentAvailable(context, identifier, progress)
                 }
 
                 if (componentFile == null) {
@@ -4622,8 +4686,8 @@ private suspend fun extractGraphicsDriverFiles(
             )
 
             // Download or get cached core driver
-            val driverFile = CoreDriverDownloader.ensureCoreDriverAvailable(context, assetZip) { progress ->
-                Timber.d("Downloading core driver $assetZip: ${(progress * 100).toInt()}%")
+            val driverFile = downloadBootComponent(context, assetZip) { progress ->
+                CoreDriverDownloader.ensureCoreDriverAvailable(context, assetZip, progress)
             }
 
             // Read manifest name from zip to determine folder name
