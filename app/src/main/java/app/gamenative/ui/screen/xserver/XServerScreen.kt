@@ -1494,6 +1494,7 @@ fun XServerScreen(
         exit(xServerView!!.getxServer().winHandler, frameRating, container, appId, onExit, navigateBack, "activity_destroyed")
     }
     val onKeyEvent: (AndroidEvent.KeyEvent) -> Boolean = {
+        val keyEvent = it.event
         val isGamepad = ExternalController.isGameController(it.event.device)
         // Keys from an external non-keyboard device (an MMO mouse's side buttons, #99) go to the game as keys too.
         val isKeyboard = Keyboard.isKeyboardDevice(it.event.device) ||
@@ -1512,7 +1513,7 @@ fun XServerScreen(
             KeyEvent.KEYCODE_BACK -> Pointer.Button.BUTTON_BACK
             KeyEvent.KEYCODE_FORWARD -> Pointer.Button.BUTTON_FORWARD
             else -> null
-        }?.takeIf { !isGamepad && it.event.device?.supportsSource(InputDevice.SOURCE_MOUSE) == true }
+        }?.takeIf { !isGamepad && keyEvent.device?.supportsSource(InputDevice.SOURCE_MOUSE) == true }
 
         if (mouseSideButton != null) {
             val inGame = !waitingForManualResume && !showQuickMenu && !showElementEditor && !keepPausedForEditor && !isEditMode
