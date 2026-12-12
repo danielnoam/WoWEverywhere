@@ -2,7 +2,7 @@
 
 Releases up to 0.4.0 are upstream's (YoruDev-Ryland/WoWForeverywhere), which this fork started from.
 
-## Unreleased
+## 1.4.0
 
 - **Bind the Odin's back paddles.** Handhelds like the AYN Odin report their back paddles as buttons C and Z. Edit Physical Controller now lists both, so you can give them a key. From upstream WoW Foreverywhere.
 - **The game keeps running while you're in another app.** The app now holds a foreground service with a quiet "World of Warcraft is running" notification while the game is open, so Android doesn't freeze or close it while you read a login code. From upstream WoW Foreverywhere.
