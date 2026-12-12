@@ -2,6 +2,16 @@
 
 Why things are the way they are, newest first.
 
+## 2026-12-12: Upstream 1.0.4 to 1.4.2 ported
+
+Checked upstream up to 3cb5169 (2026-12-07, after v1.4.2, with jaredgei 2.4.8/2.4.9-rc1). Daniel picked the changes for every profile plus the WoW Forever fixes.
+
+Not taken, and why. Proton without its 32-bit Windows files (upstream 55b0bd2): upstream only runs the ARM64 client, but the private server clients here are 32-bit x86 under WoW64, which may need `i386-windows`; untested, so left out. Battle.net browser sign-in: a large, experimental path with a helper exe built in CI, and Daniel plays on private servers. Chinese and Korean localization and the physical keyboard IME, the foldable, RedMagic and portrait-cutout fixes, the 4:3 home screen (ours is different), the addon download rework and zip import (our addon catalog is different), and the debug report, as before.
+
+How they fit the fork. Upstream's screens use string resources; ours use plain text, so the ported UI went into our panes in our wording: Graphics driver in Settings, App (`GraphicsDriverChoice.kt`), Game language and a typed game account in Settings, Battle.net (`BattleNetHelp.kt`), Clear game data in Game files (`ClearGameDataSection.kt`). Unlike upstream, the picked graphics driver also applies to private server clients, and the uptime warning and adopted-storage check run for them too. The paddles, keyboard, cursor, paste and foreground-service changes sit in the shared Winlator code, so they apply to every profile.
+
+Trade-offs. An added driver zip is unpacked into the app's own storage (paths checked against zip-slip, 512 MB cap) and its library is loaded into the game process: a bad driver can crash the game or do whatever native code can, so only the player can add one and Automatic stays the default. Paste puts the Android clipboard on an X selection that Wine reads; only text, and only when Paste is pressed. The foreground service shows a notification while the game runs. The cursor auto-hide reacts to gamepad buttons; with ConsolePortLK's mouse-mapped stick the pointer comes back on stick movement (500 ms grace), untested on the Odin. `login.txt` now stays until Hotfix.log shows the login went through, the game is left or ten minutes pass, because the 20-second wipe broke authenticator logins upstream.
+
 ## 2026-11-08: App update check falls back to the releases page
 
 Daniel, on 1.1.0, saw no update although 1.2.0 and 1.3.0 were out. The checker's URL, tag parsing and asset name were all correct (checked against the live API), so the request itself must have failed on the phone. The likeliest cause is GitHub's unauthenticated API limit of 60 requests an hour per IP: mobile carriers put many phones behind one address, and the old code turned any non-200 into "No app update found". This is a guess, not confirmed from a phone log. The checker now tries the API first, then reads the tag from the `github.com/<repo>/releases/latest` redirect (not API-limited), builds the APK URL from the tag and fetches the notes from `.github/release-notes.md` on raw.githubusercontent.com. Settings says when GitHub couldn't be reached. Nothing new leaves the device: the same GitHub hosts as before. No token is used, on purpose.
