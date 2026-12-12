@@ -14,7 +14,7 @@ class GameConfigTest {
         assertEquals(
             listOf(
                 "portal", "agentUID", "gxApi", "textLocale", "audioLocale", "GamePadEnable", "InputDeviceInterfaceStyle",
-                "gxFullscreenResolution", "gxWindowedResolution",
+                "showScreenNarrationDialog", "accessibilityScreenNarrationEnabled", "gxFullscreenResolution", "gxWindowedResolution",
             ),
             keys,
         )
