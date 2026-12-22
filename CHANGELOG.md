@@ -2,7 +2,7 @@
 
 Releases up to 0.4.0 are upstream's (YoruDev-Ryland/WoWForeverywhere), which this fork started from.
 
-## Unreleased
+## 1.5.0
 
 - **Voice chat can hear you.** Settings, App, Microphone asks Android for the microphone, which the game's voice chat needed but never got. After a second refusal it opens the app's settings page instead. The game only uses it while it runs. From upstream WoW Foreverywhere.
 - **A long press right-clicks.** New touch gesture setups right-click once on a long press, for looting, selling and menus. Saved setups keep their own long press. From upstream WoW Foreverywhere.
