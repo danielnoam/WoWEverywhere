@@ -2,6 +2,12 @@
 
 Why things are the way they are, newest first.
 
+## 2026-12-22: Upstream 1.5.0 ported
+
+Checked upstream from 3cb5169 to cd6da81 (v1.5.0, 2026-12-15). Everything with code was taken: microphone permission (#109), long press right-click by default, Installed addons with updates first (#107), binding dialog scroll and radial menu fix (#106). The rest was a README line and a jaredgei version bump merged without changes.
+
+The microphone section went into Settings, App as `MicrophoneChoice.kt` in our wording, not upstream's Settings section with string resources. Trade-off: once allowed, the Winlator microphone bridge records while the game runs and feeds it to Wine's PulseAudio source, nothing else. It stays off until the player taps Allow. Voice chat itself needs server support, which most private servers don't have, so this mainly helps WoW Forever. Our private server touch menus already set their own long press, so the new default only changes new general gesture setups.
+
 ## 2026-12-12: Upstream 1.0.4 to 1.4.2 ported
 
 Checked upstream up to 3cb5169 (2026-12-07, after v1.4.2, with jaredgei 2.4.8/2.4.9-rc1). Daniel picked the changes for every profile plus the WoW Forever fixes.

@@ -2,6 +2,13 @@
 
 Releases up to 0.4.0 are upstream's (YoruDev-Ryland/WoWForeverywhere), which this fork started from.
 
+## Unreleased
+
+- **Voice chat can hear you.** Settings, App, Microphone asks Android for the microphone, which the game's voice chat needed but never got. After a second refusal it opens the app's settings page instead. The game only uses it while it runs. From upstream WoW Foreverywhere.
+- **A long press right-clicks.** New touch gesture setups right-click once on a long press, for looting, selling and menus. Saved setups keep their own long press. From upstream WoW Foreverywhere.
+- **Addons with an update come first** on the Installed list. From upstream WoW Foreverywhere.
+- **Binding fixes.** The key binding dialog scrolls on short screens, and Open Radial Menu now replaces the other keys of a combo instead of silently swallowing them. From upstream WoW Foreverywhere.
+
 ## 1.4.0
 
 - **Bind the Odin's back paddles.** Handhelds like the AYN Odin report their back paddles as buttons C and Z. Edit Physical Controller now lists both, so you can give them a key. From upstream WoW Foreverywhere.

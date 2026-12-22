@@ -67,7 +67,7 @@ internal fun FwSection(title: String, content: @Composable () -> Unit) {
 }
 
 private val settingsPanes = listOf(
-    PaneSpec("App", "App version, updates, resolution and frame generation."),
+    PaneSpec("App", "App version, updates, resolution, frame generation and microphone."),
     PaneSpec("Battle.net", "One saved login for every Blizzard profile."),
     PaneSpec("Addon sources", "Where Addons searches, and your CurseForge key or proxy."),
     PaneSpec("Addon manager mode", "Use the app only to manage the addons of WoW run some other way."),
@@ -138,6 +138,7 @@ private fun AppPane(launcher: LauncherController, setHint: (String) -> Unit, ful
         ResolutionChoice(launcher, setHint)
         GraphicsDriverChoice(launcher, setHint)
         FrameGenerationChoice(setHint)
+        MicrophoneChoice(setHint)
     }
 }
 

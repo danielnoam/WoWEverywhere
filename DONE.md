@@ -13,6 +13,9 @@ What the app does, by area, with the version each feature came in. Versions up t
 - Backing out of a stuck start kills Wine after two seconds instead of freezing the app (1.2.0, from upstream 1.0.1)
 - Android 17 loads the minimal libredirect shim so Wine doesn't hang at start (1.2.0, from upstream 1.0.1)
 - Back paddles (Button C and Z) bindable in Edit Physical Controller (1.4.0, from upstream 1.4.2)
+- Binding dialog scrolls on short screens; Open Radial Menu can't be combined with other keys (unreleased, from upstream 1.5.0)
+- A long press right-clicks once by default in new touch gesture setups (unreleased, from upstream 1.5.0)
+- Microphone permission asked from Settings, App, so in-game voice chat can hear you (unreleased, from upstream 1.5.0)
 - Foreground service with a quiet notification keeps the game running in other apps (1.4.0, from upstream 1.2.0)
 - Paste into the game from the in-game menu, and long on-screen keyboard pastes (1.4.0, from upstream 1.4.0)
 - Keyboard fixes: no endless key repeat, left and held Shift, Shift+number binds, keypad and MMO mouse keys, mouse Button4/5, accented and non-US on-screen letters (1.4.0, from upstream 1.1.0 to 1.4.2)
@@ -70,7 +73,7 @@ What the app does, by area, with the version each feature came in. Versions up t
 
 ## Addons
 
-- Addon manager: browse, search, install, update, update all and safe removal, with dependency resolution (0.2.0)
+- Addon manager: browse, search, install, update, update all and safe removal, with dependency resolution (0.2.0); the Installed list puts addons with an update first (unreleased, from upstream 1.5.0)
 - Addon manager mode: the app manages only one AddOns folder of a WoW run some other way, from the welcome screen or Settings (1.2.0, from upstream 0.7.0)
 - Merges the same addon across sites despite author or title differences (0.2.0)
 - Icons, descriptions, screenshots and category browsing (0.2.0)
