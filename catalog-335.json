@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-24T14:20:21+00:00",
+ "generated": "2026-12-25T14:16:40+00:00",
  "addons": [
   {
    "repo": "Aldori15/Questie",
@@ -9,15 +9,15 @@
    "author": "Aldori15",
    "icon": "https://avatars.githubusercontent.com/u/15916673?v=4",
    "website": "https://github.com/Aldori15/Questie",
-   "stars": 77,
+   "stars": 78,
    "downloads": 0,
-   "updated": "2026-12-21T20:05:38Z",
+   "updated": "2026-12-25T06:58:30Z",
    "requires": [],
    "files": {
     "wotlk335": {
-     "fileId": "2d3a2914ccf601286ab1c5e9d343eab52e98565c",
-     "version": "2026-12-21 (2d3a291)",
-     "url": "https://github.com/Aldori15/Questie/archive/2d3a2914ccf601286ab1c5e9d343eab52e98565c.zip"
+     "fileId": "2ba3c63da6723631499b59a8cdd192b4f451f9ea",
+     "version": "2026-12-25 (2ba3c63)",
+     "url": "https://github.com/Aldori15/Questie/archive/2ba3c63da6723631499b59a8cdd192b4f451f9ea.zip"
     }
    }
   },

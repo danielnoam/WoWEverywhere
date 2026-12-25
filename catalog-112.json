@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-24T14:20:32+00:00",
+ "generated": "2026-12-25T14:16:50+00:00",
  "addons": [
   {
    "repo": "shagu/pfUI",
@@ -9,7 +9,7 @@
    "author": "shagu",
    "icon": "https://avatars.githubusercontent.com/u/11586807?v=4",
    "website": "https://github.com/shagu/pfUI",
-   "stars": 398,
+   "stars": 397,
    "downloads": 0,
    "updated": "2025-08-28T10:10:33Z",
    "requires": [],
