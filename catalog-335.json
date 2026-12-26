@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-25T14:16:40+00:00",
+ "generated": "2026-12-26T13:41:30+00:00",
  "addons": [
   {
    "repo": "Aldori15/Questie",
@@ -31,13 +31,13 @@
    "website": "https://github.com/ErebusAres/ZygorGuidesRemaster-3.3.5a_WOTLK",
    "stars": 93,
    "downloads": 0,
-   "updated": "2026-12-19T22:59:26Z",
+   "updated": "2026-12-26T00:15:38Z",
    "requires": [],
    "files": {
     "wotlk335": {
-     "fileId": "a0b40073d92f0bae6d2e0c3bb74eef5abe801fa7",
-     "version": "2026-12-19 (a0b4007)",
-     "url": "https://github.com/ErebusAres/ZygorGuidesRemaster-3.3.5a_WOTLK/archive/a0b40073d92f0bae6d2e0c3bb74eef5abe801fa7.zip"
+     "fileId": "f0a4ed19904743132af9618cd663eecebbf1817c",
+     "version": "2026-12-26 (f0a4ed1)",
+     "url": "https://github.com/ErebusAres/ZygorGuidesRemaster-3.3.5a_WOTLK/archive/f0a4ed19904743132af9618cd663eecebbf1817c.zip"
     }
    }
   },
@@ -129,7 +129,7 @@
    "author": "ExoJdi",
    "icon": "https://avatars.githubusercontent.com/u/41266623?v=4",
    "website": "https://github.com/ExoJdi/Method-Raid-Tools-3.3.5a",
-   "stars": 20,
+   "stars": 21,
    "downloads": 0,
    "updated": "2026-06-10T23:25:24Z",
    "requires": [],
@@ -409,7 +409,7 @@
    "author": "KhalGH",
    "icon": "https://avatars.githubusercontent.com/u/111320187?v=4",
    "website": "https://github.com/KhalGH/PlateBuffs-WoTLK",
-   "stars": 24,
+   "stars": 25,
    "downloads": 0,
    "updated": "2026-11-06T09:30:31Z",
    "requires": [],
