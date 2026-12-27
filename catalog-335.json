@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-26T13:41:30+00:00",
+ "generated": "2026-12-27T13:56:44+00:00",
  "addons": [
   {
    "repo": "Aldori15/Questie",
@@ -9,7 +9,7 @@
    "author": "Aldori15",
    "icon": "https://avatars.githubusercontent.com/u/15916673?v=4",
    "website": "https://github.com/Aldori15/Questie",
-   "stars": 78,
+   "stars": 79,
    "downloads": 0,
    "updated": "2026-12-25T06:58:30Z",
    "requires": [],
@@ -29,7 +29,7 @@
    "author": "ErebusAres",
    "icon": "https://avatars.githubusercontent.com/u/3603760?v=4",
    "website": "https://github.com/ErebusAres/ZygorGuidesRemaster-3.3.5a_WOTLK",
-   "stars": 93,
+   "stars": 94,
    "downloads": 0,
    "updated": "2026-12-26T00:15:38Z",
    "requires": [],
@@ -609,7 +609,7 @@
    "author": "Arcitec",
    "icon": "https://avatars.githubusercontent.com/u/38923130?v=4",
    "website": "https://github.com/Arcitec/GearScoreLite_Reborn",
-   "stars": 16,
+   "stars": 17,
    "downloads": 0,
    "updated": "2024-06-27T18:27:43Z",
    "requires": [],
